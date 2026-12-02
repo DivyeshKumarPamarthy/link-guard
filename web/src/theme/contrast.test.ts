@@ -1,7 +1,11 @@
 // WCAG AA contrast check on the real tokens in src/index.css (T0.10).
 // Text needs 4.5:1; the focus ring and the input outline need 3:1 (WCAG 1.4.11).
 import { describe, expect, test } from 'vitest'
-import css from '../index.css?raw'
+import rawCss from '../index.css?raw'
+
+// Vite hands over the file with its on-disk line endings. On Windows (core.autocrlf) that is
+// CRLF, which would make the two-line markers below unfindable; normalise before matching.
+const css = rawCss.replace(/\r\n/g, '\n')
 
 type Tokens = Record<string, string>
 
