@@ -2,14 +2,15 @@
 # `make demo` is the one-command local demo; `make dev` is the Docker development stack.
 
 .PHONY: setup dev demo demo-server test test-backend test-web test-demo test-ssrf test-e2e samples \
-	openapi check-openapi lint lint-backend lint-web lint-demo test-loop
+	openapi check-openapi lint lint-backend lint-web lint-demo test-loop \
+	test-ext results
 
 setup:  ## Install backend + demo (uv, from uv.lock) and web (npm, from package-lock.json)
 	cd backend && uv sync --locked
 	cd demo && uv sync --locked
 	cd web && npm ci
 
-test: test-backend test-web test-demo test-loop  ## Backend pytest (sockets blocked), web vitest, demo pytest, loop unit tests
+test: test-backend test-web test-demo test-loop test-ext  ## Backend pytest (sockets blocked), web vitest, demo pytest, loop and extension tests
 
 test-backend: samples  ## The e2e matrix and sample tests need samples/ (generated, never committed)
 	cd backend && uv run pytest
@@ -54,6 +55,14 @@ check-openapi:  ## Fail if backend/openapi.json or web/src/api/types.ts are out 
 
 test-loop:  ## Unit tests for the automation loop (scripts/loop.py), standard library only
 	uv run --no-project --python 3.12 python -m unittest discover -s scripts/tests -t . -v
+
+test-ext:  ## Chrome extension tests (Phase C): Node's own test runner, no browser
+	node --test extension/tests/*.test.js
+
+# HALF is empty by default, so the script uses the development half (docs/evaluation.md, T8.1).
+results:  ## Results table on the labelled set (T8.2); the last run (T8.5) uses HALF=final
+	@test -f backend/scripts/results.py || { echo "results: not built yet. Run T8.2 first."; exit 1; }
+	cd backend && uv run python -m scripts.results $(if $(HALF),--half $(HALF))
 
 dev:  ## docker compose: api :8000, web :5173, demo :8081/:8443/:8444, all on 127.0.0.1 only
 	docker compose up --build

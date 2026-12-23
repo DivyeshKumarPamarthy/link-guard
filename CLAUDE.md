@@ -10,13 +10,14 @@ works out what the file really is, and returns an honest, explained verdict
 (SAFE / SUSPICIOUS / UNSAFE / UNABLE_TO_VERIFY) with reason codes.
 
 **Deployment assumption: the backend runs on localhost only.** It is anonymous, has open CORS
-and no rate limits by design (see `docs/decisions.md` D17–D18). Never bind it to a public
+(until T5.3, D97) and no rate limits by design (see `docs/decisions.md` D17–D18). Never bind it to a public
 interface; any public deployment requires revisiting those decisions first.
 
 **Roadmap** (`docs/roadmap.md`): A Foundations → B Core scanner + web app → C Chrome extension +
 UI polish → D Torrent/ZIP inspection → E Known-threat lookup + hardened container → F Results,
-report, demo. **Current goal: Phases A and B only** (this semester; "Phase 1" in older docs).
-Do not build anything from Phases C–F, and do not add dependencies for them.
+report, demo. **Current goal (D94, D100): the Must items of Phases B, C and F, finished by
+31 January 2027.** Phases D and E are future work: do not build anything from them. A new
+dependency needs a decision first.
 
 ## Read these before working
 
@@ -25,7 +26,7 @@ Do not build anything from Phases C–F, and do not add dependencies for them.
 | `docs/roadmap.md` | Phases A–F with Must / Should / Nice labels | To know what is in or out of scope |
 | `docs/phase1-spec.md` | Contract v1, module requirements, scoring tables, SSRF table, acceptance matrix | Before any task |
 | `docs/ui-style-guide.md` | Colours, type, verdict badges, screen layouts, copy rules | Before any web UI work |
-| `docs/phase1-tasks.md` | Ordered task list with acceptance criteria | Pick the next unchecked task |
+| `docs/phase1-tasks.md` | Ordered task list with acceptance criteria | Pick the next task, in the order given at its top |
 | `docs/decisions.md` | Decisions already made + open ones | Before making any design choice |
 | `docs/decision-policy.md` | What the mentor decides alone and what goes to Divyesh | Before asking any question |
 | `docs/report-outline.md` | Report chapters and viva question bank | When a module is finished (add its notes) |
@@ -70,6 +71,7 @@ Engineering
 - Backend: Python 3.12, FastAPI, Pydantic v2, httpx, idna, SQLite via SQLAlchemy 2 (`create_all` on startup, WAL pragma only, no migrations tool), pytest + pytest-asyncio. Dependency management: `uv` with `uv.lock`.
 - Web: React + Vite + TypeScript + Tailwind CSS (tokens from `docs/ui-style-guide.md`), fonts via `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono`, types generated from the backend OpenAPI with `openapi-typescript`, plain `fetch`, Vitest + React Testing Library. No component library.
 - Demo server: separate small Starlette/FastAPI app under `demo/`.
+- Chrome extension: Manifest V3, plain JavaScript, no build step, tests with `node --test` (D98).
 - Dev: docker-compose for backend + web + demo server. CI: GitHub Actions.
 - Optional: `python-magic` for logging-only second opinion; the app must work without libmagic.
 
@@ -92,6 +94,7 @@ backend/
   tests/            # unit/, contract/, ssrf/, golden/, e2e/
 demo/               # demo server + make_samples.py (samples generated, never committed)
 web/                # React app
+extension/          # Chrome extension (Phase C), plain JavaScript, with its tests
 docs/               # roadmap, spec, tasks, decisions, style guide, report outline,
                     # limitations, threat model, modules/ (one note per module), reference/
 .github/workflows/ci.yml
@@ -108,8 +111,8 @@ in-process: an asyncio background task gated by `asyncio.Semaphore(4)`; if more 
 cache: every scan is fresh. The executor runs Router → Fetcher → Detectors and returns raw
 findings, hops, scope and timings as JSON-serialisable data. The orchestrator validates
 that output, runs the scorer, stores the result (`state=done`). Clients poll
-`GET /api/scans/{id}`. Phase 2 will swap the executor for a container runner WITHOUT
-changing the API, contract, scorer or web app — keep that seam clean (executor input and
+`GET /api/scans/{id}`. A container runner (Phase E, future work) could replace the executor
+WITHOUT changing the API, contract, scorer or web app — keep that seam clean (executor input and
 output must be plain JSON-compatible models, no shared in-memory objects).
 
 ## Commands (create these; keep this section current)
@@ -119,7 +122,9 @@ make setup        # uv sync; npm ci in web/
 make dev          # docker-compose up (api :8000, web :5173, demo :8081/:8443/:8444)
 make demo         # the demo, one command, no Docker: demo server + api (demo profile) + web with demo links (D85)
 make demo-server  # demo server only: HTTP :8081, HTTPS :8443, wrong-cert HTTPS :8444
-make test         # backend pytest (no internet) + web vitest + demo smoke tests + loop unit tests
+make test         # backend pytest (no internet) + web vitest + demo smoke tests + loop unit tests + extension tests
+make test-ext     # extension tests only (node --test)
+make results      # results table on the labelled set (built in T8.2)
 make test-ssrf    # SSRF table only
 make test-e2e     # acceptance matrix against the demo server
 make samples      # regenerate samples via demo/make_samples.py
@@ -131,7 +136,7 @@ make lint         # ruff + mypy (backend, demo), eslint + tsc (web)
 
 ## How to work in this repo
 
-1. Take the next unchecked task in `docs/phase1-tasks.md`. Do one task per branch/PR.
+1. Take the next task in the order given at the top of `docs/phase1-tasks.md`. Do one task per branch/PR.
 2. Write or extend tests first (edge-case rows from the original plan become test cases).
 3. Implement; run `make lint test`. Never mark a task done with failing or skipped tests.
 4. Update `docs/phase1-tasks.md` (tick the box), and `docs/decisions.md` / `docs/limitations.md` when relevant.
@@ -156,7 +161,7 @@ make lint         # ruff + mypy (backend, demo), eslint + tsc (web)
   rate limiting, queues (Redis/Celery), metrics, health probes or circuit breakers. These were
   cut on purpose (D17).
 
-- Build anything from Phases C–F (extension, reputation APIs, ZIP/torrent/PE/PDF parsing, container hardening) until the roadmap says so.
+- Build anything from Phases D and E (reputation APIs, ZIP/torrent/PE/PDF parsing, container hardening): future work (D94).
 - Add features the docs do not ask for. Put ideas in `docs/roadmap.md` under "Ideas / future work".
 - Use `dangerouslySetInnerHTML` or render any scanned URL as a clickable link.
 - Add a global "allow private addresses" switch. The demo exemption is per (hostname, port), demo/test profile only.
