@@ -14,6 +14,7 @@ from app.contract.models import (
     Confidence,
     DisplayVerdict,
     RedirectHop,
+    ScanResult,
     ScopeMode,
     State,
     Status,
@@ -73,6 +74,7 @@ class GateExecutor:
                 final_url=url,
                 display_host="files.example",
                 punycode_host="files.example",
+                findings=[],
                 read=ReadFactsRecord(
                     bytes_read=len(PDF_BYTES),
                     total_size=len(PDF_BYTES),
@@ -200,6 +202,97 @@ async def test_malformed_raw_executor_output_is_rejected_before_scoring(
     assert result is not None
     assert result.verdict == Verdict.UNABLE_TO_VERIFY
     assert [r.code for r in result.reasons or []] == ["ANALYSIS_ERROR"]
+
+
+# --- only the scorer may say Safe (D88) --------------------------------------------------
+
+CLEAN_REPORT: ExecutorOutput = RawScanReport(
+    normalized_url="https://files.example/a.pdf",
+    findings=[],
+    read=ReadFactsRecord(bytes_read=100, total_size=100, range_supported=True, ended="complete"),
+).model_dump(mode="json")
+
+# What the scorer would write for CLEAN_REPORT. On its own it satisfies the ScanResult contract.
+READY_MADE_SAFE: ExecutorOutput = {
+    "status": "completed",
+    "verdict": "SAFE",
+    "display_verdict": "SAFE",
+    "score": 0,
+    "confidence": "high",
+    "scope": {
+        "mode": "full",
+        "bytes_analyzed": 100,
+        "total_bytes": 100,
+        "range_supported": True,
+        "label": "Whole file checked (100 bytes)",
+    },
+    "headline": "No problems found in the whole file",
+    "reasons": [],
+}
+
+
+def without(output: ExecutorOutput, *keys: str) -> ExecutorOutput:
+    return {key: value for key, value in output.items() if key not in keys}
+
+
+class FixedOutputExecutor:
+    def __init__(self, output: ExecutorOutput) -> None:
+        self.output = output
+
+    async def run(self, url: str) -> ExecutorOutput:
+        return self.output
+
+
+async def finished(orch: Orchestrator, url: str = "https://files.example/a.pdf") -> ScanResult:
+    queued = orch.submit(url)
+    await orch.wait_for_running_scans()
+    result = orch.store.get(str(queued.scan_id))
+    assert result is not None
+    return result
+
+
+@pytest.mark.asyncio
+async def test_complete_raw_report_is_scored_safe(tmp_path: Path) -> None:
+    """The control for the refusals below: the same report, complete and without a verdict."""
+    result = await finished(make_orchestrator(tmp_path, FixedOutputExecutor(CLEAN_REPORT)))
+    assert result.display_verdict == DisplayVerdict.SAFE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "output",
+    [
+        pytest.param(READY_MADE_SAFE, id="already-scored"),
+        pytest.param({**CLEAN_REPORT, **READY_MADE_SAFE}, id="raw-report-with-a-verdict-added"),
+        pytest.param(without(CLEAN_REPORT, "findings"), id="findings-left-out"),
+        pytest.param(without(CLEAN_REPORT, "read"), id="read-facts-left-out"),
+        pytest.param(without(CLEAN_REPORT, "findings", "read"), id="both-left-out"),
+    ],
+)
+async def test_executor_cannot_hand_over_its_own_safe(
+    tmp_path: Path, output: ExecutorOutput
+) -> None:
+    """An executor reports what it found and what it read. A verdict of its own, or a report
+    with either half missing, must never be shown as Safe or as "no issues"."""
+    result = await finished(make_orchestrator(tmp_path, FixedOutputExecutor(output)))
+    assert result.display_verdict == DisplayVerdict.UNABLE_TO_VERIFY
+    assert [r.code for r in result.reasons or []] == ["ANALYSIS_ERROR"]
+
+
+@pytest.mark.asyncio
+async def test_mock_executor_sends_raw_findings_and_the_scorer_says_unsafe(tmp_path: Path) -> None:
+    """Mock mode uses the same seam as the real scanner, and its fixed result stays the same."""
+    mock = MockExecutor(delay_ms=0)
+    RawScanReport.model_validate(await mock.run("https://short.example/abc"))
+
+    result = await finished(make_orchestrator(tmp_path, mock), "https://short.example/abc")
+    assert (result.verdict, result.score, result.confidence) == (
+        Verdict.UNSAFE,
+        70,
+        Confidence.high,
+    )
+    assert result.headline == "Blocked: file named .mp4 is actually a Windows executable"
+    assert [r.code for r in result.reasons or []] == ["TYPE_MISMATCH_EXEC", "REDIR_CROSS_DOMAIN"]
 
 
 class UnknownCodeExecutor:
