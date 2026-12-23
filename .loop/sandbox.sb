@@ -1,0 +1,35 @@
+; What a command run for the loop may do (macOS sandbox-exec profile, D101).
+; No internet, no Keychain, no GitHub login; writes only in the repo, temp and package caches.
+(version 1)
+(allow default)
+; Internet: localhost only, for test servers. No Unix sockets: Docker's could start a container.
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(deny network-outbound (remote tcp "localhost:11434") (remote tcp "localhost:5678")) ; Ollama, n8n
+
+; Keychain (it holds the GitHub token) and gh's own files.
+(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))
+(deny file-read* (subpath (string-append (param "HOME") "/.config/gh")))
+
+; Ways to get code run outside the sandbox: opening or scripting apps, any .git folder (the
+; loop's own git obeys its hooks and settings), or files the next loop.py start would load.
+(deny lsopen)
+(deny appleevent-send)
+(deny user-preference-write)
+(deny file-write*)
+(allow file-write*
+  (subpath (param "REPO")) (subpath "/private/tmp") (subpath "/private/var/folders")
+  (subpath "/dev")
+  (subpath (string-append (param "HOME") "/.cache/uv")) (subpath (string-append (param "HOME") "/.npm")))
+; Renaming the repo would dodge the rules below; moving or cloning uv's folder brings its .git along.
+(deny file-clone)
+(deny file-write-unlink (literal (param "REPO"))
+  (regex (string-append "^" (param "HOME") "/\\.cache/uv(/sdists-v[0-9]+)?$")))
+(deny file-write*
+  (regex #"/\.[Gg][Ii][Tt](/|$)")
+  (subpath (string-append (param "REPO") "/scripts"))
+  (subpath (string-append (param "REPO") "/.venv"))
+  (subpath (string-append (param "REPO") "/.claude"))
+  (subpath (string-append (param "REPO") "/.loop")))
+(allow file-write-create file-write-data ; uv's own marker file
+  (regex (string-append "^" (param "HOME") "/\\.cache/uv/sdists-v[0-9]+/\\.git$")))

@@ -195,6 +195,7 @@ task. It still needs G1. Every branch is merged by a person.
 - [ ] **T4.5 Fresh-machine check.** Must · 4 h. Someone who did not write the README starts the stack in under 15 minutes.
   mode: human · verify: none · depends: T4.2
 - [ ] **T4.6 Tag `v1.0.0`.** Must · 1 h.
+  Accept: the tag is on `main`, never an older commit; its notes list the Chrome extension as unfinished.
   mode: human · verify: none · depends: T4.3, T4.4, T4.5, T4.7, T4.14
 
 ## Phase C, finishing. Gate G3: a disguised .exe is blocked in Chrome, a clean file resumes by itself, nothing is lost when the extension restarts. Then feature freeze.

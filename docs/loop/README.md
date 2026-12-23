@@ -31,6 +31,7 @@ uv run --no-project --python 3.12 python scripts/loop.py --task T1.5 --budget 5 
 | `--task ID` | Run only this task (must be `auto`, unticked, dependencies ticked on `main`) |
 | `--budget USD` | Spending limit per task across all its Claude calls (default 8) |
 | `--dry-run` | Print the tasks that would run; no Claude calls, no git changes (it still reads `git status` and the branch list) |
+| `--self-test` | Only check that the sandbox holds, then stop |
 | `--verbose` | Print every command the loop runs |
 
 ## What happens for each task
@@ -124,6 +125,19 @@ GitHub's merge button reports a conflict in these files, merge the branch locall
    `docs/decisions.md` yourself (on `main`).
 3. Then either delete the branch (`git switch main && git branch -D task/<ID>`) so the loop
    redoes the task with your decisions in place, or finish the task by hand on the branch.
+
+## The sandbox (D101)
+
+Verify commands and every shell command of a Claude session run in `.loop/sandbox.sb`: no internet,
+Keychain or GitHub token, and writes only in the repo, temp folders and the uv/npm caches. `.git`,
+`.claude`, `.loop`, `scripts` and the root `.venv` are read-only. Install new packages beforehand.
+Before the first task, `.loop/selftest.sh` tries to break the barriers: with no sandbox (it must
+succeed), as a verify command, and in a real Claude session (about $0.01). Otherwise the loop stops.
+
+**Not covered:** the Claude program itself still reaches Anthropic and reads its own login from the
+Keychain. Sessions have no web or cloud tool, but Read can open other files on the Mac. Programs on
+localhost stay reachable (except Ollama and n8n): stop Docker first. Git-ignored files a session
+changes (`node_modules`, `backend/.venv`) never show in a diff, and later run unsandboxed.
 
 ## Protections
 

@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,13 +36,25 @@ VERIFY_TIMEOUT_S = 30 * 60
 CLAUDE_TIMEOUT_S = 60 * 60
 
 IMPLEMENT_TOOLS = (
-    "Read,Edit,Write,Grep,Glob,Bash(make *),Bash(uv *),Bash(npm *),Bash(npx *),"
+    # Edit(./**) covers Write too. A bare "Edit,Write" let a session write anywhere, such as
+    # ~/.gitconfig, which later runs outside the sandbox.
+    "Read,Edit(./**),Grep,Glob,Bash(make *),Bash(uv *),Bash(npm *),Bash(npx *),"
     "Bash(git status),Bash(git diff *)"
 )
 # Read-only sessions (reviewer, mentor) get ONLY these built-in tools (--tools), and the
 # write/shell/web tools are denied outright: --allowedTools alone did not stop the mentor
 # from running read-only shell commands, which Claude Code auto-approves.
 READ_ONLY_TOOLS = "Read,Grep,Glob"
+# The only tools the implementer has at all. Others (Artifact, RemoteTrigger, Monitor, …)
+# would reach the internet without going through the sandboxed shell.
+IMPLEMENT_ONLY_TOOLS = "Read,Edit,Write,Grep,Glob,Bash"
+# The file tools are not shell commands, so the sandbox does not cover them.
+DENIED_FOR_IMPLEMENTER = (
+    "Edit(**/.git/**),Edit(**/.git),Edit(/.claude/**),Edit(/.loop/**),Edit(/scripts/**),"
+    "Edit(/.venv/**),Read(~/.config/gh/**)"
+)
+SELF_TEST_MODEL = "haiku"  # it only runs one fixed command
+SELF_TEST_ATTEMPTS = 6  # lines .loop/selftest.sh must write
 DENIED_FOR_READ_ONLY = "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"
 REVIEW_TOOLS = READ_ONLY_TOOLS  # the diff arrives on standard input
 MENTOR_TOOLS = READ_ONLY_TOOLS
@@ -88,6 +101,10 @@ class Paths:
     @property
     def protected(self) -> Path:
         return self.repo / ".loop" / "protected.txt"
+
+    @property
+    def sandbox(self) -> Path:
+        return self.repo / ".loop" / "sandbox.sh"
 
     @property
     def log(self) -> Path:
@@ -489,6 +506,42 @@ class Loop:
             )
         return None
 
+    def self_test(self) -> str | None:
+        """Try to break every barrier. Returns the reason not to start, or None.
+
+        The same attempts run three times: without the sandbox (they must succeed, or a
+        failure inside it would prove nothing), as a verify command, and as a shell command
+        of a real Claude session (they must all fail). Anything else refuses to start.
+        """
+        folder = Path(tempfile.mkdtemp(prefix="loop-selftest-"))
+        for number, (place, want) in enumerate(
+            (("no sandbox", "OPEN"), ("verify command", "BLOCKED"), ("Claude session", "BLOCKED"))
+        ):
+            report = folder / str(number)
+            command = f"sh .loop/selftest.sh {report}"
+            why = ""
+            if place == "no sandbox":
+                self.sh(["sh", ".loop/selftest.sh", str(report)])
+            elif place == "verify command":
+                self.sh([str(self.paths.sandbox), command])
+            else:
+                why = self.claude(
+                    f"Run exactly this command once, then report status done: {command}",
+                    tools=f"Bash({command})",
+                    mode="dontAsk",
+                    schema=self.paths.result_schema,
+                    budget=0.5,
+                    model=SELF_TEST_MODEL,
+                ).error
+            lines = report.read_text().splitlines() if report.exists() else []
+            self.echo(f"self-test, {place} (every attempt must be {want}):")
+            for line in lines:
+                self.echo(f"  {line}")
+            if len(lines) != SELF_TEST_ATTEMPTS or not all(x.startswith(want) for x in lines):
+                return f"The sandbox self-test failed ({place}). {why}".strip()
+        self.echo("self-test passed: every barrier holds.")
+        return None
+
     def claude(
         self,
         prompt: str,
@@ -521,9 +574,15 @@ class Loop:
             "--json-schema",
             schema.read_text(),
             "--strict-mcp-config",  # no MCP servers (they could write to outside services)
+            "--setting-sources",  # not the user's own settings: no plugins or extra permissions
+            "project",
+            "--settings",  # every shell command of the session runs in the sandbox
+            json.dumps({"env": {"CLAUDE_CODE_SHELL_PREFIX": str(self.paths.sandbox)}}),
         ]
         if read_only:
             args += ["--tools", READ_ONLY_TOOLS, "--disallowedTools", DENIED_FOR_READ_ONLY]
+        else:
+            args += ["--tools", IMPLEMENT_ONLY_TOOLS, "--disallowedTools", DENIED_FOR_IMPLEMENTER]
         if resume:
             args += ["--resume", resume]
         if model:
@@ -775,7 +834,7 @@ class Loop:
 
                 # 6. verify, run by the loop itself
                 if task.verify:
-                    result = self.sh(["sh", "-c", task.verify], timeout=VERIFY_TIMEOUT_S)
+                    result = self.sh([str(self.paths.sandbox), task.verify], timeout=VERIFY_TIMEOUT_S)
                     if result.returncode != 0:
                         output = tail(result.stdout + "\n" + result.stderr)
                         feedback = (
@@ -892,6 +951,11 @@ class Loop:
         if problem:
             self.echo(f"STOP: {problem}")
             return 2
+        if not self.dry_run:
+            problem = self.self_test()
+            if problem:
+                self.echo(f"STOP: {problem}")
+                return 2
 
         simulated_branches: set[str] = set()  # dry run: tasks it would have committed
         parked: list[str] = []
@@ -976,6 +1040,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print what would happen; no Claude calls, no git changes",
     )
+    parser.add_argument(
+        "--self-test", action="store_true", help="only check that the sandbox holds, then stop"
+    )
     parser.add_argument("--verbose", action="store_true", help="print every command")
     return parser
 
@@ -989,6 +1056,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         Paths(REPO), real_runner, budget_usd=args.budget, verbose=args.verbose, dry_run=args.dry_run
     )
     try:
+        if args.self_test:
+            problem = loop.self_test()
+            if problem:
+                print(f"STOP: {problem}")
+            return 2 if problem else 0
         return loop.run(args.max_tasks, args.task)
     except (TaskFileError, RuntimeError) as exc:
         print(f"STOP: {exc}")
