@@ -1,7 +1,8 @@
 # LinkGuard demo script (task T4.2)
 
 Status: **draft, not rehearsed.** The steps and the expected results were read from the API
-during a live `make demo` run on 2026-11-15 (decision D85). The verdict words are the web app's
+during a live `make demo` run on 2026-11-15 (decision D85); step 3 was read again on 2026-12-23,
+after D86 added its info row. The verdict words are the web app's
 labels for those results. Nobody has yet walked through this in a browser in front of a clock,
 and it has not been tried with Wi-Fi off: both belong to the rehearsal (T4.3). The
 "What to say" lines are left empty on purpose: the team writes them.
@@ -59,8 +60,11 @@ Each step is one click on a row of the "Demo links" panel. After each result, pr
 - Verdict: **Suspicious**. Headline: "Suspicious: the name hides a .exe file behind .pdf".
 - Claimed vs actual: claimed `invoice.pdf.exe`; actual "Windows executable", Certain. The file
   really is a program, so there is no type mismatch here: the name is the problem.
-- Why: Medium: "The name ends in .pdf.exe: it looks like a .pdf file but is a .exe file."
-  (`EXT_DOUBLE`)
+- Why, two rows:
+  - Medium: "The name ends in .pdf.exe: it looks like a .pdf file but is a .exe file."
+    (`EXT_DOUBLE`)
+  - Info: "This file is a program. LinkGuard checks that a file is what it claims to be, not what
+    a program does when run." (`TYPE_IS_PROGRAM`)
 - Details: score 40 / 100.
 - What to say:
 
