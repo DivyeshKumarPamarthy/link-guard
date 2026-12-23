@@ -6,7 +6,8 @@ Task T2.4 (spec §2, §3, §9, §13, decisions D17, D29, D62–D66):
   `ServerBusyError`, which the API returns as `503 SERVER_BUSY` with `Retry-After`.
 - State transitions (`queued` -> `running` -> `done`) are persisted to SQLite.
 - Raw executor output (`RawScanReport`) is validated before scoring, then scored by the pure
-  `score_scan()` function, and validated again against `ScanResult`.
+  `score_scan()` function, and validated again against `ScanResult`. Output that already
+  carries a verdict is refused: only the scorer may say Safe (D88).
 - Any timeout, exception or invalid executor output becomes `UNABLE_TO_VERIFY` with
   `ANALYSIS_ERROR` (never `SAFE`, and no internal details leak).
 """
@@ -185,35 +186,35 @@ class Orchestrator:
             self._in_flight -= 1
 
     def _finish(self, queued: ScanResult, output: ExecutorOutput) -> ScanResult:
-        """Validate executor output, run the pure scorer if raw findings were returned, and
-        enforce the ScanResult contract."""
-        if "findings" in output or "read" in output:
-            raw = RawScanReport.model_validate(output)
-            findings = [item.to_finding() for item in raw.findings]
-            read_facts = raw.read.to_read_facts()
-            outcome = score_scan(findings, read_facts, self.registry, self.thresholds)
-            log_unknown_codes(outcome, logger)
-            scored: ExecutorOutput = {
-                "status": outcome.status.value,
-                "normalized_url": raw.normalized_url,
-                "final_url": raw.final_url,
-                "display_host": raw.display_host,
-                "punycode_host": raw.punycode_host,
-                "link_type": raw.link_type.value,
-                "verdict": outcome.verdict.value if outcome.verdict else None,
-                "display_verdict": outcome.display_verdict.value,
-                "score": outcome.score,
-                "confidence": outcome.confidence.value if outcome.confidence else None,
-                "scope": outcome.scope.model_dump(mode="json"),
-                "headline": outcome.headline,
-                "file": raw.file.model_dump(mode="json") if raw.file else None,
-                "redirects": [hop.model_dump(mode="json") for hop in raw.redirects],
-                "reasons": [reason.model_dump(mode="json") for reason in outcome.reasons],
-                "unavailable_signals": list(raw.unavailable_signals),
-                "timings_ms": dict(raw.timings_ms),
-            }
-            return self._finish_scored(queued, scored)
-        return self._finish_scored(queued, output)
+        """Validate the executor's raw report, score it, and enforce the ScanResult contract.
+
+        A raw report is the only output accepted. One that already carries a verdict fails
+        validation here, so an executor can never hand over its own "Safe" (D88)."""
+        raw = RawScanReport.model_validate(output)
+        findings = [item.to_finding() for item in raw.findings]
+        read_facts = raw.read.to_read_facts()
+        outcome = score_scan(findings, read_facts, self.registry, self.thresholds)
+        log_unknown_codes(outcome, logger)
+        scored: ExecutorOutput = {
+            "status": outcome.status.value,
+            "normalized_url": raw.normalized_url,
+            "final_url": raw.final_url,
+            "display_host": raw.display_host,
+            "punycode_host": raw.punycode_host,
+            "link_type": raw.link_type.value,
+            "verdict": outcome.verdict.value if outcome.verdict else None,
+            "display_verdict": outcome.display_verdict.value,
+            "score": outcome.score,
+            "confidence": outcome.confidence.value if outcome.confidence else None,
+            "scope": outcome.scope.model_dump(mode="json"),
+            "headline": outcome.headline,
+            "file": raw.file.model_dump(mode="json") if raw.file else None,
+            "redirects": [hop.model_dump(mode="json") for hop in raw.redirects],
+            "reasons": [reason.model_dump(mode="json") for reason in outcome.reasons],
+            "unavailable_signals": list(raw.unavailable_signals),
+            "timings_ms": dict(raw.timings_ms),
+        }
+        return self._finish_scored(queued, scored)
 
     def _finish_scored(self, queued: ScanResult, output: ExecutorOutput) -> ScanResult:
         """Merge scored output into the queued scan; validation enforces the contract."""

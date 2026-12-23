@@ -239,7 +239,7 @@ def test_executor_crash_becomes_unable_to_verify_not_safe(tmp_path: Path) -> Non
 
 class InvalidOutputExecutor:
     async def run(self, url: str) -> ExecutorOutput:
-        # Claims plain SAFE for a partial scan: the contract must refuse it.
+        # Hands over its own SAFE instead of a raw report: it must be refused (D88).
         return {
             "status": "completed",
             "verdict": "SAFE",

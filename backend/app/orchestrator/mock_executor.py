@@ -1,8 +1,8 @@
-"""MockExecutor: a fake scanner that always answers UNSAFE (task T0.7).
+"""MockExecutor: a fake scanner that always reports the same disguised program (task T0.7).
 
-It lets the web app and the API be built and tested before the real engine exists.
-It never touches the network. It returns plain JSON-compatible data, the same seam the
-real in-process executor (T2.4) and the Phase 2 container runner will use.
+It lets the web app and the API be worked on without the real engine, and it never touches
+the network. It returns the same raw report as the real executor (`RawScanReport` in
+`executor.py`), so the scorer decides the verdict here too (D88).
 """
 
 import asyncio
@@ -14,30 +14,35 @@ ExecutorOutput = dict[str, JsonValue]
 
 
 class Executor(Protocol):
-    """Runs one scan and returns the outcome fields of a ScanResult as plain JSON data."""
+    """Runs one scan and returns a raw report (`RawScanReport`) as plain JSON data: what was
+    found and what was read, never a verdict."""
 
     async def run(self, url: str) -> ExecutorOutput: ...
 
 
-# The spec §2 example outcome: a .mp4 that is really a Windows executable.
-MOCK_OUTCOME: ExecutorOutput = {
-    "status": "completed",
+# The spec §2 example: a .mp4 that is really a Windows executable, behind one redirect.
+MOCK_REPORT: ExecutorOutput = {
     "final_url": "https://files.example/movie.mp4",
     "display_host": "files.example",
     "punycode_host": "files.example",
     "link_type": "shortened",
-    "verdict": "UNSAFE",
-    "display_verdict": "UNSAFE",
-    "score": 70,
-    "confidence": "high",
-    "scope": {
-        "mode": "full",
-        "bytes_analyzed": 48213,
-        "total_bytes": 48213,
+    "findings": [
+        {
+            "code": "TYPE_MISMATCH_EXEC",
+            "evidence": {
+                "claimed_ext": "mp4",
+                "detected": "pe-executable",
+                "detected_label": "Windows executable",
+            },
+        },
+        {"code": "REDIR_CROSS_DOMAIN", "evidence": {"final_host": "files.example"}},
+    ],
+    "read": {
+        "bytes_read": 48213,
+        "total_size": 48213,
         "range_supported": True,
-        "label": "Whole file checked (47 KB)",
+        "ended": "complete",
     },
-    "headline": "Blocked: file named .mp4 is actually a Windows executable",
     "file": {
         "claimed_name": "movie.mp4",
         "name_source": "content-disposition",
@@ -53,29 +58,6 @@ MOCK_OUTCOME: ExecutorOutput = {
         {"url": "https://short.example/abc", "status": 302, "address_class": "public"},
         {"url": "https://files.example/movie.mp4", "status": 200, "address_class": "public"},
     ],
-    "reasons": [
-        {
-            "code": "TYPE_MISMATCH_EXEC",
-            "severity": "high",
-            "weight": 70,
-            "group": "type",
-            "message": "The file is named .mp4 but its content is a Windows executable.",
-            "evidence": {
-                "claimed_ext": "mp4",
-                "detected": "pe-executable",
-                "detected_label": "Windows executable",
-            },
-        },
-        {
-            "code": "REDIR_CROSS_DOMAIN",
-            "severity": "info",
-            "weight": 0,
-            "group": "redirect",
-            "message": "The link ended on a different site: files.example.",
-            "evidence": {"final_host": "files.example"},
-        },
-    ],
-    "unavailable_signals": [],
 }
 
 
@@ -84,6 +66,6 @@ class MockExecutor:
         self.delay_ms = delay_ms
 
     async def run(self, url: str) -> ExecutorOutput:
-        """Wait `delay_ms` (so clients really have to poll), then return the fixed outcome."""
+        """Wait `delay_ms` (so clients really have to poll), then return the fixed report."""
         await asyncio.sleep(self.delay_ms / 1000)
-        return {**MOCK_OUTCOME, "normalized_url": url, "timings_ms": {"total": self.delay_ms}}
+        return {**MOCK_REPORT, "normalized_url": url, "timings_ms": {"total": self.delay_ms}}

@@ -81,7 +81,10 @@ class ReadFactsRecord(BaseModel):
 
 
 class RawScanReport(BaseModel):
-    """Validated JSON-serializable output of a real executor before scoring."""
+    """What every executor, real or mock, hands to the orchestrator: facts, never a verdict.
+
+    `findings` and `read` have no default on purpose. A report that leaves them out is broken
+    and must be refused, not scored as "nothing found" (D88)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -90,8 +93,8 @@ class RawScanReport(BaseModel):
     display_host: str | None = None
     punycode_host: str | None = None
     link_type: LinkType = LinkType.http
-    findings: list[FindingRecord] = Field(default_factory=list)
-    read: ReadFactsRecord = Field(default_factory=ReadFactsRecord)
+    findings: list[FindingRecord]
+    read: ReadFactsRecord
     file: FileInfo | None = None
     redirects: list[RedirectHop] = Field(default_factory=list)
     unavailable_signals: list[str] = Field(default_factory=list)
