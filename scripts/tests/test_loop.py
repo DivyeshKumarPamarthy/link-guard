@@ -122,7 +122,7 @@ class ParseTests(unittest.TestCase):
     def test_the_real_task_file_parses(self) -> None:
         sections = parse_tasks((REPO / "docs" / "phase1-tasks.md").read_text())
         tasks = [t for s in sections for t in s.tasks]
-        self.assertEqual(len(tasks), 35)
+        self.assertEqual(len(tasks), 63)
         modes = {t.id: t.mode for t in tasks}
         for pair in ("T0.4", "T0.8", "T1.2", "T1.3", "T1.4", "T2.1", "T3.3"):
             self.assertEqual(modes[pair], "pair", pair)

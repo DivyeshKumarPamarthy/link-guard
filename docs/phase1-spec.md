@@ -20,7 +20,8 @@ runs on localhost only (D18).
 Link types handled: HTTP/HTTPS direct file links and redirect chains ("shortened" links).
 `magnet:`, `ftp:` and URLs ending in `.torrent` return `unsupported`.
 
-Out of scope: Chrome extension, Docker worker, reputation services, caching with TTLs, PE/ZIP/
+Out of scope for Phases A and B, which this spec covers (the Chrome extension is Phase C, with its
+own spec from T5.2: D94, D100): Chrome extension, Docker worker, reputation services, caching with TTLs, PE/ZIP/
 PDF/Office/script/torrent inspection, accounts.
 
 Phase demo (must work offline from one laptop): clean file is Safe; renamed .exe flagged;

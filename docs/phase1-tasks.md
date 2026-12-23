@@ -1,6 +1,10 @@
-# Phase A + B task list ("Phase 1")
+# Task list: Phases A, B, C and F
 
-Work top to bottom. One task per branch/PR. A task is done only when its acceptance checks
+The scope is the Must items, finished by 31 January 2027 (D94). Phases D and E are future work.
+The file keeps its old name because the loop and other docs point to it.
+
+One task per branch/PR. **Order from here:** T4.10, T4.12, T5.1, T5.2, T5.3, T8.1 (done in a
+session), then the `auto` tasks in the loop. The team does the `human` tasks alongside. A task is done only when its acceptance checks
 pass in CI. Track letters: A = fetcher and safety, B = detection, scoring, orchestrator,
 C = web, test kit, CI. Spec references point to `docs/phase1-spec.md`.
 
@@ -106,19 +110,139 @@ gate: G0 passed 2026-10-19
   Accept: `backend/tests/integration/test_log_safety.py` runs its own scans against the demo server, captures the logs and finds no raw query values, control characters or body bytes.
   mode: auto · verify: `cd backend && uv run pytest tests/integration/test_log_safety.py -q` · depends: T3.3
 
+## Phases C and F, coding. May start before gates G2 and G3 (D100).
+
+This section stands before the G2 section on purpose: the loop checks only the gates above a
+task. It still needs G1. Every branch is merged by a person.
+
+- [ ] **T5.1 Spike: what Chrome really does (C).** Must · 3 h. A throwaway branch that answers three questions: can the extension reach `127.0.0.1:8000`; how often does a small file finish before `pause()`; what survives when Chrome stops the extension.
+  Files: throwaway branch, never merged; `docs/modules/extension.md` keeps the answers.
+  Accept: every question has an observed answer, with the Chrome version. An answer that contradicts D95, D96 or D97 goes back to Divyesh.
+  mode: pair · verify: none · depends: none
+- [ ] **T5.2 Write the extension spec (all).** Must · 3 h. Follows D95, D96 and D98. One action and one message per case, the saved states and storage keys, the message names, who shows the notification, the exact permissions, and the manual checklist. It also fixes the extension's public `key` and ID; the private key never enters the repo.
+  Files: `docs/extension-spec.md`, `docs/ui-style-guide.md`, `docs/threat-model.md`, `docs/decisions.md`.
+  Accept: every value of `DisplayVerdict`, plus backend off, busy, scan not found, timeout, unknown value, "finished before the check", and `blob:`, `data:` and `file:` links, has exactly one action and one message.
+  mode: pair · verify: none · depends: T5.1
+- [ ] **T5.3 Only LinkGuard's own pages may call the API (B).** Must · 2 h. Follows D97. Replace CORS `*` with an allow-list and refuse any other `Origin` or `Host`.
+  Files: `backend/app/main.py`, `backend/app/core/config.py`, `.env.example`, `backend/tests/unit/test_api.py`, and every doc that says CORS is open: `README.md`, `CLAUDE.md`, `AGENTS.md`, `docs/threat-model.md`, `docs/limitations.md`, `docs/phase1-spec.md`.
+  Accept: a foreign page cannot create or read a scan; a foreign `Host` is refused; the web app, `make demo`, `make dev` and the extension's ID still work. No change to the JSON.
+  mode: pair · verify: `make lint test` · depends: T5.2
+- [ ] **T5.4 Extension skeleton and a fake `chrome` (C).** Must · 5 h. Read `docs/extension-spec.md` first. A manifest with the key, ID and permissions from the spec, an empty worker, and a small fake of the Chrome functions we use, so that tests need no browser.
+  Files: `extension/manifest.json`, `extension/background.js`, `extension/tests/fake-chrome.js`, `extension/tests/manifest.test.js`, `docs/modules/extension.md`.
+  Accept: a test pins the exact permission list, computes the ID from the key and compares it with the spec, and finds no remote script.
+  mode: auto · verify: `test -s extension/tests/manifest.test.js && make test-ext` · depends: T5.2, T5.3
+- [ ] **T5.5 `decide()`: result in, action out (B).** Must · 2 h. Read `docs/extension-spec.md` first. One pure function that returns resume, ask or cancel.
+  Files: `extension/decide.js`, `extension/tests/decide.test.js`, `docs/modules/extension.md`.
+  Accept: one test per display verdict listed in `backend/openapi.json`; an unknown or missing value always asks and never resumes.
+  mode: auto · verify: `test -s extension/tests/decide.test.js && make test-ext` · depends: T5.4
+- [ ] **T5.6 The download from pause to verdict (A).** Must · 10 h. Read `docs/extension-spec.md` first. Save the state, then pause, send, poll and act. After a restart, compare the saved state with Chrome's own download list. If the user acts, the user wins.
+  Files: `extension/background.js`, `extension/state.js`, `extension/tests/fake-chrome.js`, `extension/tests/lifecycle.test.js`, `docs/modules/extension.md`.
+  Accept: the fake worker is killed at every step and no download is lost or resumed by mistake; with the backend off the download stays paused; a file that finished first is reported as already saved and removed only when Unsafe; a `blob:`, `data:` or `file:` download is never paused and its link is never sent.
+  mode: auto · verify: `test -s extension/tests/lifecycle.test.js && make test-ext` · depends: T5.3, T5.5
+- [ ] **T5.7 Popup, notification and options (C).** Must · 5 h. Read `docs/extension-spec.md` first. The headline reason, the choice buttons, on/off and the backend address.
+  Files: `extension/popup.html`, `extension/popup.js`, `extension/options.html`, `extension/options.js`, `extension/style.css`, `extension/manifest.json`, `extension/background.js`, `extension/tests/popup.test.js`, `docs/modules/extension.md`.
+  Accept: a test compares words and colours with `web/src/components/verdicts.ts` and `web/src/index.css`; a hostile file name is shown as plain text; popup tests load `jsdom` from `web/`, with no new dependency.
+  mode: auto · verify: `test -s extension/tests/popup.test.js && make test-ext` · depends: T4.12, T5.6
+- [ ] **T8.1 Write the evaluation plan (all).** Must · 3 h. Follows D99. What counts as caught, missed and false alarm; "Unable to verify" gets its own column; the format of `demo/labels.json`; the columns of the table; the split into a development half and a final half.
+  Files: `docs/evaluation.md`, `docs/decisions.md`.
+  Accept: the split is written down before any result is seen. Every generated case is listed with its name, content, label, reason and half. The list has disguised cases, clean cases (honest installers and software ZIPs included) and cases we expect to miss. If the list is not complete, T8.3 becomes `pair`.
+  mode: pair · verify: none · depends: T5.2
+- [ ] **T8.2 `make results` (B).** Must · 5 h. Read `docs/evaluation.md` first. Runs the labelled set and writes one table: caught, missed, false alarms, unable, median and slowest scan time, commit and rules version. It uses the development half unless a person asks for the final half.
+  Files: `backend/scripts/results.py`, `backend/tests/unit/test_results.py`, `docs/modules/results.md`.
+  Accept: a small made-up input gives the exact expected table; "Unable to verify" is never counted as caught or as Safe; no test opens the final half.
+  mode: auto · verify: `make lint-backend && cd backend && uv run pytest tests/unit/test_results.py -q` · depends: T8.1
+- [ ] **T8.3 Labelled set (C).** Must · 5 h. Builds exactly the cases listed in `docs/evaluation.md`, all harmless and generated. `make samples` writes the development half only; the final half needs its own option and its own folder.
+  Files: `demo/make_samples.py`, `demo/labels.json`, `demo/tests/test_make_samples.py`, `backend/tests/unit/test_detect_samples.py`, `docs/modules/samples.md`.
+  Accept: every file has a label and a reason from the plan; the pinned hash and the expected rows are updated and no existing row is removed; no test reads or scores the final half; no new dependency.
+  mode: auto · verify: `make samples lint-demo test-demo test-backend` · depends: T8.1
+
 ## Phase B, sprint 4 — Weeks 8–10. Gate G2: Phase 1 review/submission done.
 
-- [ ] **T4.1 Bug fixes only.** No new features after G1.
-  mode: human · verify: `make lint test` · depends: T3.1, T3.2, T3.3, T3.4, T3.5
-- [ ] **T4.2 One-command demo.** `make demo` starts everything offline; demo script in `docs/demo-script.md` with expected results for each step.
+- [x] **T4.8 Put D86 on `main` (A).** Merged in PR #26.
+  mode: pair · verify: `make lint test check-openapi` · depends: none
+- [x] **T4.9 Only the scorer may say Safe (B).** Merged in PR #25 (D88).
+  mode: pair · verify: `make lint test` · depends: none
+- [ ] **T4.10 Refuse control characters in links (A).** Must · 2 h. Follows D87. Catch them in `check_target()`, before any DNS lookup, for the pasted link and for every redirect.
+  Files: `backend/app/engine/fetcher/targets.py`, `backend/tests/ssrf/` (new rows shown to Divyesh first), `docs/phase1-spec.md`.
+  Accept: `\x00`, `\x01`, `\x07` and `\x7f` in a path or query give a clear refusal with zero connections. Existing codes only.
+  mode: pair · verify: `make test-ssrf && make test-e2e` · depends: none
+- [ ] **T4.12 Say the real reason for a refusal (C).** Must · 2 h (moved up from Should, D100). Follows D89: one neutral label, "Not scanned", plus the real reason. The offline error names `make demo` too.
+  Files: `web/src/components/verdicts.ts`, `web/src/screens/ReportScreen.tsx`, `web/src/screens/ErrorScreen.tsx`, `docs/ui-style-guide.md`.
+  Accept: one web test per refusal code; the "protects your computer" text appears only for private addresses.
+  mode: pair · verify: `make lint-web test-web` · depends: none
+- [ ] **T4.13 Make the main docs match the code (all).** Must · 3 h. Covers the main docs below. A module note is corrected when its module changes.
+  Files: `README.md`, `docs/phase1-spec.md`, `docs/threat-model.md`, `docs/limitations.md`.
+  Accept: a teammate reads each one next to the code and finds nothing that is not true.
+  mode: pair · verify: `make lint test` · depends: T4.10, T4.12
+- [ ] **T4.14 Owners, reviews and gates (all).** Must · 2 h. Follows D91. Name the A, B and C owners and protect `main`.
+  Files: `docs/decisions.md`, GitHub settings.
+  Accept: a direct push to `main` is refused; a pull request needs green CI and one teammate's approval.
+  mode: human · verify: none · depends: none
+- [ ] **T4.15 Close the three open web checks (C).** Must · 2 h. Button wrap at 360 px, shortening of long links, keyboard focus.
+  Files: `docs/web-manual-checklist.md`; `web/src/` only if a check fails.
+  Accept: every box is ticked with the date and browser version.
+  mode: human · verify: none · depends: none
+- [ ] **T4.1 Bug fixes only.** No new Phase B features after G1. Tick it when the tasks it depends on are done.
+  mode: human · verify: `make lint test` · depends: T3.1, T3.2, T3.3, T3.4, T3.5, T4.8, T4.9, T4.10, T4.12, T4.13, T4.15
+- [ ] **T4.2 One-command demo.** Must · 5 h. `make demo` starts everything offline; demo script in `docs/demo-script.md` with expected results for each step. Left to do: "What to say" for each step, and one full run.
   mode: human · verify: none · depends: T4.1
-- [ ] **T4.3 Rehearsal + backup video.** Network off; record.
+- [ ] **T4.3 First rehearsal.** Must · 5 h. One full run with the network off. The backup video is made in T8.10.
   mode: human · verify: none · depends: T4.2
-- [ ] **T4.4 Phase 1 report.** Fill chapters 3–6 of `docs/report-outline.md` from the module notes: architecture, threat model, what is built, test results (acceptance matrix output), known limitations. Screenshots of every screen in light mode.
+- [ ] **T4.4 Phase 1 report.** Must · 6 h. Corrections to the existing draft only: sources, names, counts, and the lines that must now say "future work" (D94). New material goes to T8.6.
   mode: human · verify: none · depends: T4.1
-- [ ] **T4.7 Viva prep.** Each owner presents their module notes to the others; update the viva question bank with any question nobody could answer.
+- [ ] **T4.7 First viva round.** Must · 14 h. Each owner presents their module notes to the others once; update the viva question bank with any question nobody could answer.
   mode: human · verify: none · depends: T4.4
-- [ ] **T4.5 Fresh-machine check.** Someone who did not write the README starts the stack in under 15 minutes.
+- [ ] **T4.5 Fresh-machine check.** Must · 4 h. Someone who did not write the README starts the stack in under 15 minutes.
   mode: human · verify: none · depends: T4.2
-- [ ] **T4.6 Tag `v1.0.0`.**
-  mode: human · verify: none · depends: T4.3, T4.4, T4.5, T4.7
+- [ ] **T4.6 Tag `v1.0.0`.** Must · 1 h.
+  mode: human · verify: none · depends: T4.3, T4.4, T4.5, T4.7, T4.14
+
+## Phase C, finishing. Gate G3: a disguised .exe is blocked in Chrome, a clean file resumes by itself, nothing is lost when the extension restarts. Then feature freeze.
+
+- [ ] **T5.10 Web polish pass (C).** Must · 5 h. Compare every screen with the style guide at 360 px and full width, light and dark.
+  Files: `web/src/screens/`, `web/src/components/`, `docs/web-manual-checklist.md`.
+  Accept: the checklist is run again and fully ticked; web tests stay green.
+  mode: pair · verify: `make lint-web test-web` · depends: T5.2
+- [ ] **T5.11 Real-Chrome checklist and demo (all).** Must · 5 h. Run the extension by hand, including a stopped worker, a browser restart and a stopped backend.
+  Files: `docs/extension-manual-checklist.md`, `docs/demo-script.md`, `scripts/demo-chrome.sh`, `docs/modules/extension.md`.
+  Accept: every row has a date, a Chrome version and a result; the gate's three points are shown live; ten normal downloads are counted to see how often the user is asked.
+  mode: human · verify: none · depends: T5.6, T5.7, T5.10
+
+## Phase F, results, report, demo. Gate G6: any teammate can explain any module, the demo takes under 10 minutes from one command, every number in the report comes from the results run.
+
+- [ ] **T8.4 Tune on the development half (B).** Must · 3 h. Every changed weight needs Divyesh's decision. "No change" is a valid result.
+  Files: `backend/app/registry/reason_codes.yaml`, `docs/phase1-spec.md`, `backend/tests/unit/test_registry.py`, `backend/tests/golden/`.
+  Accept: each change names the cases it fixes and the cases it breaks; `rules_version` goes up when a weight changes.
+  mode: pair · verify: `make lint test` · depends: T8.2, T8.3
+- [ ] **T8.5 Final run on the final half (B).** Must · 2 h. Run once, after tuning has stopped.
+  Files: `docs/results/`.
+  Accept: the table is committed with its commit number, and nothing is tuned after it.
+  mode: human · verify: `make results HALF=final` · depends: T8.4
+- [ ] **T8.6 Report chapters that need no results (all).** Must · 10 h. Edit and extend the existing draft; every claim about another product has a source.
+  Files: the report (kept out of the repo), `docs/report-outline.md`.
+  Accept: a read-through finds no feature that is not in the code.
+  mode: human · verify: none · depends: T8.1
+- [ ] **T8.7 Results chapter, slides, final read (all).** Must · 7 h. Update the existing slides. Includes the statement on AI tools in the form the college asks for (D21).
+  Files: the report and slides (kept out of the repo).
+  Accept: every number is found in `docs/results/` or in the test output.
+  mode: human · verify: none · depends: T8.5, T8.6
+- [ ] **T8.8 Demo script, second version (C).** Must · 3 h. Add the extension steps to the first version, in under 10 minutes.
+  Files: `docs/demo-script.md`.
+  Accept: every step has an expected result from a live run and a sentence to say.
+  mode: human · verify: none · depends: T5.11
+- [ ] **T8.9 Two rehearsals (all).** Must · 9 h. The first with Wi-Fi off; the second timed, with someone from outside the team asking questions.
+  Files: `docs/demo-script.md`, `docs/report-outline.md` (question bank).
+  Accept: under 10 minutes, no step fails, every unanswered question goes into the question bank.
+  mode: human · verify: none · depends: T8.8
+- [ ] **T8.10 Backup video (C).** Must · 1 h. Record the second rehearsal.
+  Files: kept out of the repo.
+  Accept: it plays on a second laptop without internet.
+  mode: human · verify: none · depends: T8.9
+- [ ] **T8.11 Viva preparation (all).** Must · 18 h. Everyone explains modules they do not own, and makes one small live change in each.
+  Files: `docs/report-outline.md`, `docs/modules/`.
+  Accept: every module is explained without notes by at least one person who does not own it.
+  mode: human · verify: none · depends: T5.11
+- [ ] **T8.12 Fresh laptop, then tag `v2.0.0` (A).** Must · 4 h. A teammate installs everything from the README, including the extension.
+  Files: `README.md`, `docs/modules/setup.md`.
+  Accept: running in under 15 minutes on a laptop that has never had LinkGuard.
+  mode: human · verify: `make lint test` · depends: T8.7, T8.10, T8.11

@@ -15,7 +15,7 @@ Prerequisites (macOS shown; any OS with these tools works):
 | --- | --- | --- |
 | Python | 3.12 | `uv python install 3.12` (uv installs it for you) |
 | uv | recent (tested with 0.11) | `brew install uv` |
-| Node.js + npm | Node 24 (or 22.13+) | `brew install node@24` |
+| Node.js + npm | Node 24 (or 22.18+) | `brew install node@24` |
 | make | any | included with the Xcode Command Line Tools: `xcode-select --install` |
 
 ```zsh

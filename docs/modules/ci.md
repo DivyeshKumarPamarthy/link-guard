@@ -1,12 +1,12 @@
 # Module: Continuous integration (M7, task T0.8)
 
-Owner: Divyesh (track C, D16) · Reviewer: TBD · Phase: A · Last updated: 2026-10-19
+Owner: Divyesh (track C, D16) · Reviewer: TBD · Phase: A · Last updated: 2026-12-23
 
 ## What it does (2–3 sentences, plain language)
 
-GitHub Actions runs four jobs on every push to `main` and every pull request: backend lint and
-tests, web lint, typecheck and tests, a contract check, and secret scanning. A pull request
-should only be merged when all four are green.
+GitHub Actions runs seven jobs on every push to `main` and every pull request: backend, web and
+demo server (lint and tests), loop tests, extension tests, a contract check, and secret scanning.
+A pull request should only be merged when all seven are green.
 
 ## Inputs and outputs
 - Input: `.github/workflows/ci.yml`, the Makefile targets, the lock files.
@@ -22,7 +22,8 @@ should only be merged when all four are green.
 3. **web**: `npm ci` → `make lint-web` (eslint, tsc) → `make test-web` (vitest).
 4. **contract**: `make setup` → `make openapi` → fail if `openapi.json` or `types.ts` changed.
 5. **secrets**: gitleaks over the whole git history (no licence needed on a personal account).
-6. CI calls the same `make` targets developers run, so "works on my machine" and CI agree.
+6. **extension**: `npm ci` in `web/` (popup tests borrow `jsdom` from there) → `make test-ext`.
+7. CI calls the same `make` targets developers run, so "works on my machine" and CI agree.
 
 ## Why it is designed this way (the decision and the simpler/harder alternative you rejected)
 

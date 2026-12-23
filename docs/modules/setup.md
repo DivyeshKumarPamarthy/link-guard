@@ -41,6 +41,8 @@ empty packages.
   template's 6, because openapi-typescript needs it (D28).
 - **jsdom 29, not the newest 30**: jsdom 30 needs Node 24.15+, and at least one dev machine runs
   Node 24.8. jsdom 29 supports Node 22.13+ and 24.0+.
+- **Node 22.18+ for `make test-ext`**: the extension tests read the verdict words from a `.ts` file,
+  and Node does that without a flag only from 22.18. Node 24 is the recommended version.
 - **pytest `--import-mode=importlib`**: test files in different folders (unit/, e2e/…) can share a
   name without needing `__init__.py` in every test folder.
 
