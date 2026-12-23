@@ -1,6 +1,6 @@
 # Module: Reason-code registry (X2, task T0.5)
 
-Owner: Divyesh (track B, D16) · Reviewer: TBD · Phase: A · Last updated: 2026-10-19
+Owner: Divyesh (track B, D16) · Reviewer: TBD · Phase: A · Last updated: 2026-12-23
 
 ## What it does (2–3 sentences, plain language)
 
@@ -10,7 +10,7 @@ validates the file at startup, so a typo or a negative weight stops the app inst
 changing verdicts.
 
 ## Inputs and outputs
-- Input: `reason_codes.yaml` (37 codes, `rules_version: "1.0.0"`).
+- Input: `reason_codes.yaml` (39 codes, `rules_version: "1.0.0"`).
 - Output: `Registry` (rules version + `ReasonCodeSpec` per code) via `get_registry()`.
 
 ## How it works (5–10 lines; the steps you would draw on a whiteboard)
@@ -32,7 +32,7 @@ changing verdicts.
 ## How it is tested (test files, acceptance rows it covers)
 
 `backend/tests/unit/test_registry.py` (27): the real file matches the spec §8 table exactly
-(group, weight, severity, outcome for all 37 codes); only `TYPE_MISMATCH_EXEC` has a hard rule;
+(group, weight, severity, outcome for all 39 codes); only `TYPE_MISMATCH_EXEC` has a hard rule;
 the spec example message renders; 18 broken registries each fail with the right message;
 duplicates refused; the code-usage scan and a self-test of its pattern.
 
