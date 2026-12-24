@@ -17,7 +17,13 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from app.contract.models import AddressClass, LinkType, RedirectHop
 from app.core.config import Settings
 from app.engine.fetcher.resolver import ResolveError, Resolver
-from app.engine.fetcher.targets import Target, TargetRejected, check_target
+from app.engine.fetcher.targets import (
+    Target,
+    TargetRejected,
+    check_target,
+    has_control_character,
+    trim_link,
+)
 
 # D45: the redirect statuses of the Fetch standard.
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -68,7 +74,7 @@ def unsupported_link_kind(url: str) -> LinkType | None:
     """magnet:, ftp: and intent: links, and http(s) links to a .torrent file, are "not
     supported yet" (D6, D50). The router (T3.1) uses the same rule for pasted links."""
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(trim_link(url))
     except ValueError:
         return None
     if parts.scheme in UNSUPPORTED_SCHEMES:
@@ -80,14 +86,14 @@ def unsupported_link_kind(url: str) -> LinkType | None:
 
 def is_redirect(response: HopResponse) -> bool:
     """D45: a redirect status with a Location that is not blank."""
-    return response.status in REDIRECT_STATUSES and any(v.strip() for v in response.locations)
+    return response.status in REDIRECT_STATUSES and any(trim_link(v) for v in response.locations)
 
 
 def single_location(response: HopResponse) -> str | None:
     """The Location value, or None if the response gives two different ones. Clients
     disagree on which one wins, so a check could approve one target while another client
     follows the other: we refuse instead of picking one."""
-    values = {v.strip() for v in response.locations if v.strip()}
+    values = {trim_link(v) for v in response.locations if trim_link(v)}
     return values.pop() if len(values) == 1 else None
 
 
@@ -159,6 +165,9 @@ async def follow_redirects(
         location = single_location(response)
         if location is None:
             outcome.stop = bad_target("conflicting Location headers")
+            break
+        if has_control_character(location):  # before next_url(), which would hide some (D87)
+            outcome.stop = bad_target("control character")
             break
         try:
             candidate = next_url(target, location)

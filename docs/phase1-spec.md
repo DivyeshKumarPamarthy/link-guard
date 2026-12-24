@@ -195,7 +195,7 @@ Startup MUST fail if `LG_STATIC_HOSTS`, `LG_SSRF_EXEMPT` or `LG_EXTRA_CA_BUNDLE`
 ## 5. Fetcher and SSRF rules (M2)
 
 Pipeline per hop: parse (real URL parser) → validate scheme (`http`/`https`), host present,
-no userinfo, port in allow-list, length → normalize host (lowercase, IDNA → punycode, strip
+no userinfo, port in allow-list, length, no ASCII control character (D87) → normalize host (lowercase, IDNA → punycode, strip
 trailing dot; keep display + punycode forms) → parse IP literals strictly (decimal, octal, hex,
 short forms, full-width digits normalized) → resolve A + AAAA via an injectable `Resolver`
 (`getaddrinfo` in a thread; static hosts first in test/demo) → classify every address
@@ -254,6 +254,9 @@ transport and no fallback were needed. Code: `backend/app/engine/fetcher/pinned.
 | redirect to `169.254.169.254`, `[::1]`, `0x7f.1`, a name resolving to loopback, or a name with one private record | rejected / SSRF_BLOCKED_AT_HOP (T1.4) |
 | redirect with a `Location` longer than `LG_MAX_URL_LENGTH` | rejected / REDIR_BAD_TARGET (D38, D51) |
 | redirect with two different `Location` headers | rejected / REDIR_BAD_TARGET (D51) |
+| any raw ASCII control character (U+0000-U+001F, U+007F) in the path, query, host or fragment, or at either end (space, tab, `\n`, `\r` are trimmed there) | rejected / URL_INVALID, no DNS lookup (D87, T4.10) |
+| the same in a redirect's `Location` | rejected / REDIR_BAD_TARGET, target never looked up or contacted (D87, T4.10); over a real connection `\x00`, `\x0b`, `\x0c` and `\r`, and `\n` when no valid header line follows, are invalid HTTP → FETCH_INTERRUPTED |
+| redirect with `Location: http://127.0.0.1/a\nx: b` (two headers: the target is `http://127.0.0.1/a`) | rejected / SSRF_BLOCKED_AT_HOP (D87, T4.10) |
 | Rebinding: resolver answers public then private | rejected or fetched from the FIRST validated IP only; resolver called exactly once per hop (assert; T1.2 + T1.3) |
 | Host with one public and one private A record | rejected / URL_PRIVATE_ADDRESS |
 | Exempt host `a.demo.test:8081` but on port 8082 | rejected (exemption is exact host:port) |
@@ -278,7 +281,7 @@ Add every newly discovered bypass as a row.
 
 ## 6. Router (M3)
 
-- Clean: trim whitespace, strip surrounding quotes, `<…>`, trailing `.`/`,`/`)` not part of the URL; reject if more than one URL (`URL_MULTIPLE`, HTTP 400); add `https://` if no scheme; lowercase scheme and host.
+- Clean: trim space, tab and line breaks, strip surrounding quotes, `<…>`, trailing `.`/`,`/`)` not part of the URL; reject if more than one URL (`URL_MULTIPLE`, HTTP 400); add `https://` if no scheme; lowercase scheme and host.
 - Classify (pure function `classify(url) -> LinkKind`): `http(s)` → fetch; `magnet:`, `ftp:`, path ending `.torrent` → unsupported (`LINK_TYPE_UNSUPPORTED`, message names the type, "planned for a later phase"); `file:`, `gopher:`, `data:`, `javascript:` and others → rejected (`URL_SCHEME_UNSUPPORTED`).
 - `link_type = shortened` when the chain has ≥ 1 redirect to a different hostname (exact, case-insensitive comparison after normalization); otherwise `http`. The same rule triggers `REDIR_CROSS_DOMAIN`. No shortener lists.
 - Web page: `Content-Type` `text/html` or `application/xhtml+xml` without `Content-Disposition: attachment` → stop reading, `LINK_IS_WEB_PAGE`, scope `metadata-only`. Also when the body is sniffed as HTML (`<!doctype html`, `<html` in the first 1 KB after whitespace/BOM) regardless of headers → `LINK_IS_WEB_PAGE`, scope as read.

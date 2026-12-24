@@ -7,6 +7,7 @@ Full cleaning (quotes, brackets, adding https://) is the router's job (T3.1).
 import re
 
 from app.contract.models import ErrorCode
+from app.engine.fetcher.targets import trim_link
 
 # Something that starts like a link: a scheme such as https:// or magnet:?, or www.
 _LINK_START = re.compile(r"^(?:[a-z][a-z0-9+.-]*:(?://|\?)|www\.)", re.IGNORECASE)
@@ -41,7 +42,7 @@ def check_submission(raw: str, max_length: int) -> str:
 
     Raises InputError with URL_EMPTY, URL_TOO_LONG or URL_MULTIPLE (no scan is created).
     """
-    text = raw.strip()
+    text = trim_link(raw)
     if not text or not text.strip(_WRAP_CHARS).strip():
         raise InputError(ErrorCode.URL_EMPTY, "Paste a link to check.")
     if len(text) > max_length:

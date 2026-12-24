@@ -1,6 +1,6 @@
 # Module: Link router (M3, task T3.1)
 
-Owner: Divyesh (track A, D16) · Reviewer: team · Phase: B · Last updated: 2026-10-29
+Owner: Divyesh (track A, D16) · Reviewer: team · Phase: B · Last updated: 2026-12-24
 
 ## What it does (2–3 sentences, plain language)
 
@@ -16,7 +16,7 @@ pages (by header or body sniff), cloud-sharing preview pages, and look-alike IDN
 
 ## How it works (5–10 lines; the steps you would draw on a whiteboard)
 
-1. `clean_url(raw)` strips whitespace, surrounding quotes (`"..."`, `'...'`, curly quotes), `<...>`, or outer parentheses, and strips trailing sentence punctuation (`.`, `,`, `;`, `!`, or unbalanced `)` / `]`).
+1. `clean_url(raw)` trims space, tab and line breaks (`trim_link`), strips surrounding quotes (`"..."`, `'...'`, curly quotes), `<...>`, or outer parentheses, and strips trailing sentence punctuation (`.`, `,`, `;`, `!`, or unbalanced `)` / `]`). A link that still contains an ASCII control character is returned unchanged, and `classify()` refuses it (`URL_INVALID`, D87).
 2. Backslashes in the authority and path (before `?` and `#`) are normalized to `/`; `https://` is added when the scheme is missing (including `host:port/path` and `//host/path`); scheme and ASCII host are lowercased while path and query case are preserved.
 3. `classify(url)` (pure function) reuses `unsupported_link_kind(url)` (D50) for `magnet:`, `ftp:`, `intent:` and `.torrent` paths (`LINK_TYPE_UNSUPPORTED`), rejects non-web schemes (`URL_SCHEME_UNSUPPORTED`) and hostless/malformed URLs (`URL_INVALID`), and sends valid `http(s)` links to the fetcher.
 4. After fetching, `is_html_body(body_head)` sniffs the first 1 KB (after UTF-8/UTF-16 BOM, whitespace, and HTML/XML comments) for `<!doctype html` or `<html`. If matched and `LINK_IS_WEB_PAGE` was not already added by `is_web_page_headers()`, it adds `LINK_IS_WEB_PAGE` once and skips file mismatch checks (D9, D53).
@@ -42,6 +42,7 @@ pages (by header or body sniff), cloud-sharing preview pages, and look-alike IDN
 
 ## Likely viva questions (and your short answers)
 
+- *Why refuse a link with a line break in it instead of joining it?* Python's `urlsplit` joins it silently, so the report would be about a different link from the one submitted (D87).
 - *How does LinkGuard know a link is a shortened URL without a list like `bit.ly`?* By following redirects and comparing normalized ASCII (punycode) hostnames across contacted hops: if any hop changes host, `link_type` is `shortened`.
 - *Why sniff the first 1 KB for `<!doctype html` or `<html` when you already check `Content-Type`?* Broken servers and file hosts often serve an HTML error or login page with `Content-Type: application/pdf` or `application/octet-stream` (row 7).
 - *Why isn't `bücher.example` flagged as `URL_HOMOGRAPH` while `аpple.com` is?* All letters in `bücher` belong to the Latin script; `аpple.com` mixes Cyrillic `а` (`U+0430`) with Latin `pple`, which is how look-alike phishing domains are built.
