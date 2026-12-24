@@ -311,7 +311,9 @@ class FakeRunner:
         dirty: bool = False,
         branch: str = "main",
         cost: float = 0.25,
+        barriers: Sequence[str] = ("OPEN", "BLOCKED", "BLOCKED"),
     ) -> None:
+        self.barriers = list(barriers)  # self-test: no sandbox, verify command, Claude session
         self.calls: list[list[str]] = []
         self.stdin: list[str | None] = []
         self.changed = list(changed)
@@ -374,13 +376,18 @@ class FakeRunner:
         self.stdin.append(input)
         if args[:2] == ["claude", "--version"]:
             return Result(0, self.version)
+        if ".loop/selftest.sh" in " ".join(args[:3]):
+            if state := self.barriers.pop(0):  # "" means the attempts never ran
+                report = Path(" ".join(args[:3]).split()[-1])
+                report.write_text(f"{state} | attempt\n" * loop.SELF_TEST_ATTEMPTS)
+            return self.reply(DONE) if args[0] == "claude" else Result(0, "")
         if args[:2] == ["claude", "-p"]:
             if "--model" in args:  # only the mentor call picks a model
                 return self.reply(self.mentor.pop(0))
             if args[args.index("--permission-mode") + 1] == "dontAsk":
                 return self.reply(self.reviews.pop(0))
             return self.reply(self.implement.pop(0))
-        if args[:2] == ["sh", "-c"]:
+        if args[0].endswith(".loop/sandbox.sh"):
             code = self.verify_codes.pop(0) if self.verify_codes else 0
             return Result(code, "verify output\n" * 300 + f"exit {code}")
         if args[:2] == ["git", "status"]:
@@ -412,13 +419,13 @@ class FakeRunner:
         raise AssertionError(f"unexpected command: {args}")
 
     def claude_calls(self) -> list[list[str]]:
-        return [c for c in self.calls if c[:2] == ["claude", "-p"]]
+        return [c for c in self.calls if c[:2] == ["claude", "-p"] and "haiku" not in c]
 
     def mentor_calls(self) -> list[list[str]]:
         return [c for c in self.claude_calls() if "--model" in c]
 
     def verify_calls(self) -> list[list[str]]:
-        return [c for c in self.calls if c[:2] == ["sh", "-c"]]
+        return [c for c in self.calls if c[0].endswith("sandbox.sh") and "selftest" not in c[1]]
 
     def commits(self) -> list[str]:
         return [c[c.index("-m") + 1] for c in self.calls if c[:2] == ["git", "commit"]]
@@ -505,7 +512,12 @@ class RunTaskTests(LoopTestCase):
         self.assertEqual(runner.calls[-1], ["git", "switch", "main"])
         self.assertEqual(
             runner.verify_calls(),
-            [["sh", "-c", "cd backend && uv run pytest tests/unit/test_detect_type.py -q"]],
+            [
+                [
+                    str(self.tmp / ".loop" / "sandbox.sh"),
+                    "cd backend && uv run pytest tests/unit/test_detect_type.py -q",
+                ]
+            ],
         )
         self.assertFalse(any(c[:2] in (["git", "merge"], ["git", "push"]) for c in runner.calls))
 
@@ -519,7 +531,7 @@ class RunTaskTests(LoopTestCase):
         self.assertIn("docs/phase1-tasks.md", prompt)  # protected list included
         self.assertEqual(implement[implement.index("--permission-mode") + 1], "acceptEdits")
         self.assertEqual(implement[implement.index("--permission-prompts") + 1], "none")
-        self.assertIn("Grep,Glob", implement[implement.index("--allowedTools") + 1])
+        self.assertIn("Read,Edit(./**),Grep,Glob", implement[implement.index("--allowedTools") + 1])
         self.assertEqual(implement[implement.index("--max-budget-usd") + 1], "3.00")
         schema = json.loads(implement[implement.index("--json-schema") + 1])
         self.assertEqual(schema["required"], ["status", "summary", "files_changed", "questions"])
@@ -527,8 +539,14 @@ class RunTaskTests(LoopTestCase):
         self.assertEqual(review[review.index("--allowedTools") + 1], "Read,Grep,Glob")
         self.assertEqual(review[review.index("--tools") + 1], "Read,Grep,Glob")
         self.assertIn("Bash", review[review.index("--disallowedTools") + 1])
-        self.assertNotIn("--tools", implement)  # the implementer needs make/uv/npm
+        # Nothing but these tools: Artifact, RemoteTrigger and the like bypass the sandbox.
+        self.assertEqual(implement[implement.index("--tools") + 1], "Read,Edit,Write,Grep,Glob,Bash")
+        self.assertIn("Edit(**/.git/**)", implement[implement.index("--disallowedTools") + 1])
         for call in (implement, review):
+            settings = json.loads(call[call.index("--settings") + 1])
+            prefix = settings["env"]["CLAUDE_CODE_SHELL_PREFIX"]
+            self.assertEqual(prefix, str(self.tmp / ".loop" / "sandbox.sh"))
+            self.assertEqual(call[call.index("--setting-sources") + 1], "project")
             self.assertIn("--strict-mcp-config", call)  # no MCP servers in any loop session
         self.assertEqual(review[review.index("--max-budget-usd") + 1], "2.75")  # budget minus spent
         self.assertIn("diff --git", runner.stdin[runner.calls.index(review)] or "")
@@ -822,7 +840,7 @@ class MentorTests(LoopTestCase):
     def test_ctrl_c_after_a_mentor_answer_keeps_the_decision(self) -> None:
         class InterruptedVerify(FakeRunner):
             def __call__(self, args: Sequence[str], **kwargs: object) -> Result:
-                if list(args[:2]) == ["sh", "-c"]:
+                if args[0].endswith("sandbox.sh") and "selftest" not in args[1]:
                     raise KeyboardInterrupt
                 return super().__call__(args, **kwargs)  # type: ignore[arg-type]
 
@@ -892,7 +910,7 @@ class InterruptTests(LoopTestCase):
     def test_ctrl_c_mid_task_parks_the_branch_and_returns_to_main(self) -> None:
         class InterruptedVerify(FakeRunner):
             def __call__(self, args: Sequence[str], **kwargs: object) -> Result:
-                if list(args[:2]) == ["sh", "-c"]:
+                if args[0].endswith("sandbox.sh") and "selftest" not in args[1]:
                     raise KeyboardInterrupt
                 return super().__call__(args, **kwargs)  # type: ignore[arg-type]
 
@@ -926,6 +944,19 @@ class RunTests(LoopTestCase):
         runner = FakeRunner(version="2.1.200 (Claude Code)")
         self.assertEqual(self.make_loop(runner).run(3, None), 2)
         self.assertIn("2.1.295 or later", self.output[-1])
+
+    def test_refuses_to_start_unless_every_barrier_holds(self) -> None:
+        for barriers, place in (
+            (("BLOCKED",), "no sandbox"),  # e.g. offline: a block would prove nothing
+            (("OPEN", "OPEN"), "verify command"),
+            (("OPEN", "BLOCKED", "OPEN"), "Claude session"),
+            (("OPEN", "BLOCKED", ""), "Claude session"),  # Claude never ran the command
+        ):
+            with self.subTest(barriers=barriers):
+                runner = FakeRunner(barriers=barriers)
+                self.assertEqual(self.make_loop(runner).run(3, None), 2)
+                self.assertIn(f"self-test failed ({place})", self.output[-1])
+                self.assertEqual((runner.claude_calls(), runner.commits()), ([], []))
 
     def test_runs_independent_tasks_then_stops_on_unmerged_dependency(self) -> None:
         runner = FakeRunner(implement=[DONE, DONE], reviews=[APPROVE, APPROVE])
