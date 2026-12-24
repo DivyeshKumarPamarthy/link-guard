@@ -27,6 +27,7 @@ from app.engine.fetcher.redirects import (
     unsupported_link_kind,
 )
 from app.engine.fetcher.response_rules import is_web_page_headers
+from app.engine.fetcher.targets import has_control_character, trim_link
 
 RouteAction = Literal["fetch", "unsupported", "rejected"]
 
@@ -74,7 +75,7 @@ def _strip_wrappers(text: str) -> str:
         changed = False
         for left, right in (*_WRAPPERS, ("(", ")")):
             if text.startswith(left) and text.endswith(right):
-                text = text[len(left) : len(text) - len(right)].strip()
+                text = trim_link(text[len(left) : len(text) - len(right)])
                 changed = True
                 break
     return text
@@ -158,11 +159,13 @@ def clean_url(raw: str, max_length: int | None = None) -> str:
     Raises `InputError` (`URL_EMPTY`, `URL_TOO_LONG`, `URL_MULTIPLE`) when the input cannot
     start a scan.
     """
-    text = check_submission(raw, max_length) if max_length is not None else raw.strip()
+    text = check_submission(raw, max_length) if max_length is not None else trim_link(raw)
     text = _strip_wrappers(text)
-    text = _strip_trailing_punctuation(text).strip()
+    text = trim_link(_strip_trailing_punctuation(text))
     if max_length is not None or not text:
         check_submission(text, max_length or 2048)
+    if has_control_character(text):
+        return text  # classify() refuses it; urlsplit() below would hide a tab or line break
     text = _normalize_slashes(text)
     text = _ensure_scheme(text)
     try:
@@ -179,6 +182,10 @@ def clean_url(raw: str, max_length: int | None = None) -> str:
 
 def classify(url: str) -> Classification:
     """Pure link classifier (spec §6). Decides whether to fetch, reject or report unsupported."""
+    if has_control_character(trim_link(url)):  # D87
+        return Classification(
+            action="rejected", link_type=LinkType.http, finding=Finding("URL_INVALID")
+        )
     kind = unsupported_link_kind(url)
     if kind is not None:
         return Classification(
@@ -187,7 +194,7 @@ def classify(url: str) -> Classification:
             finding=Finding("LINK_TYPE_UNSUPPORTED", {"link_kind": LINK_KIND_LABELS[kind]}),
         )
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(trim_link(url))
     except ValueError:
         return Classification(
             action="rejected", link_type=LinkType.http, finding=Finding("URL_INVALID")

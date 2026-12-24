@@ -22,6 +22,8 @@ DEFAULT_PORTS = {"http": 80, "https": 443}
 # Characters allowed in an ASCII host name: letters, digits, hyphen, dot, and underscore
 # (not allowed by the DNS host-name rules, but used by real sites).
 ASCII_HOST_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-_.")
+# D87: U+0000-U+001F and U+007F.
+ASCII_CONTROL_CHARS = frozenset(chr(code) for code in (*range(0x20), 0x7F))
 
 
 class TargetRejected(Exception):
@@ -31,6 +33,25 @@ class TargetRejected(Exception):
         super().__init__(code)
         self.code = code
         self.evidence = evidence or {}
+
+
+def has_control_character(link: str) -> bool:
+    """The one rule for control characters (D87), for pasted links and redirects.
+
+    A valid URL never contains one raw. It must run before urlsplit() or urljoin(), which
+    silently remove tab, \\n and \\r: we would then check a different link from the one given."""
+    return not ASCII_CONTROL_CHARS.isdisjoint(link)
+
+
+def trim_link(text: str) -> str:
+    """Remove the space, tab and line breaks that copying leaves around a link. Not str.strip():
+    it also removes other control characters, which must be refused, not hidden (D87)."""
+    return text.strip(" \t\n\r")
+
+
+def check_no_control_characters(url: str) -> None:
+    if has_control_character(url):
+        raise TargetRejected("URL_INVALID")
 
 
 def check_length(url: str, max_length: int) -> None:
@@ -212,6 +233,7 @@ def check_target(url: str, settings: Settings, resolver: Resolver) -> Target:
     """Refuse the URL (TargetRejected, or ResolveError for "cannot check"), or return it
     with its validated addresses. Checks run cheapest first; DNS comes last."""
     check_length(url, settings.max_url_length)
+    check_no_control_characters(url)
     parts = split_url(url)
     scheme = check_scheme(parts)
     check_no_userinfo(parts)

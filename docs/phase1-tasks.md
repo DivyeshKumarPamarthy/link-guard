@@ -3,7 +3,7 @@
 The scope is the Must items, finished by 31 January 2027 (D94). Phases D and E are future work.
 The file keeps its old name because the loop and other docs point to it.
 
-One task per branch/PR. **Order from here:** T4.10, T4.12, T5.1, T5.2, T5.3, T8.1 (done in a
+One task per branch/PR. **Order from here:** T4.12, T5.1, T5.2, T5.3, T8.1 (done in a
 session), then the `auto` tasks in the loop. The team does the `human` tasks alongside. A task is done only when its acceptance checks
 pass in CI. Track letters: A = fetcher and safety, B = detection, scoring, orchestrator,
 C = web, test kit, CI. Spec references point to `docs/phase1-spec.md`.
@@ -93,6 +93,7 @@ gate: G0 passed 2026-10-19
   mode: auto · verify: `make samples && cd backend && uv run pytest tests/unit/test_detect_samples.py -q && cd ../demo && uv run pytest -q && cd ../web && npm test` · depends: T1.1, T1.5, T1.6
 
 ## Phase B, sprint 3 — Weeks 6–7. Gate G1: all acceptance rows green, feature freeze for Phase B.
+gate: G1 passed 2026-12-24
 
 - [x] **T3.1 Router (A).** Input cleaning, `classify()` pure function, unsupported types, shortened detection, web-page detection (header + sniff), redirect-chain view model; P1: cloud-share hint, homograph flag. Replaces T2.4's pass-through router stub.
   Accept: table-driven tests covering the M3 edge cases in the reference plan.
@@ -162,7 +163,7 @@ task. It still needs G1. Every branch is merged by a person.
   mode: pair · verify: `make lint test check-openapi` · depends: none
 - [x] **T4.9 Only the scorer may say Safe (B).** Merged in PR #25 (D88).
   mode: pair · verify: `make lint test` · depends: none
-- [ ] **T4.10 Refuse control characters in links (A).** Must · 2 h. Follows D87. Catch them in `check_target()`, before any DNS lookup, for the pasted link and for every redirect.
+- [x] **T4.10 Refuse control characters in links (A).** Must · 2 h. Follows D87. Catch them in `check_target()`, before any DNS lookup, for the pasted link and for every redirect.
   Files: `backend/app/engine/fetcher/targets.py`, `backend/tests/ssrf/` (new rows shown to Divyesh first), `docs/phase1-spec.md`.
   Accept: `\x00`, `\x01`, `\x07` and `\x7f` in a path or query give a clear refusal with zero connections. Existing codes only.
   mode: pair · verify: `make test-ssrf && make test-e2e` · depends: none

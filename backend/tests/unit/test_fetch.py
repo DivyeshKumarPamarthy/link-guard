@@ -3,6 +3,7 @@
 One test per demo endpoint, plus the HTTPS listeners. Acceptance rows in brackets.
 """
 
+import asyncio
 import gzip
 import time
 import tracemalloc
@@ -244,3 +245,115 @@ async def test_redirect_loop(demo: Demo) -> None:
     """[10]"""
     result = await run(demo, "/redirect/loop")
     assert result.failure == Finding("REDIR_LOOP")
+
+
+# --- a control character in a redirect, over a real connection (T4.10, D87) -------------------
+
+
+@pytest.mark.parametrize(
+    ("char", "code"),
+    [
+        (b"\x01", "REDIR_BAD_TARGET"),
+        (b"\t", "REDIR_BAD_TARGET"),
+        # Not valid HTTP at all: the HTTP parser refuses the response before we see the link.
+        (b"\x00", "FETCH_INTERRUPTED"),
+        (b"\n", "FETCH_INTERRUPTED"),  # "b.pdf" is then a header line without a colon
+        (b"\x0b", "FETCH_INTERRUPTED"),
+        (b"\x0c", "FETCH_INTERRUPTED"),
+        (b"\r", "FETCH_INTERRUPTED"),
+    ],
+)
+async def test_redirect_with_a_control_character_never_contacts_the_target(
+    demo: Demo, char: bytes, code: str
+) -> None:
+    """httpx refuses such a Location before returning the response; the scan must still say why."""
+    requests: list[bytes] = []
+    port = free_port()
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        requests.append(await reader.readline())
+        location = b"http://b.demo.test:%d/a%sb.pdf" % (port, char)
+        writer.write(b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    config = demo.settings(extra_ports=(port,))
+    resolver = RecordingResolver(config)
+    async with await asyncio.start_server(answer, "127.0.0.1", port):
+        result = await fetch(f"http://a.demo.test:{port}/start", config, resolver)
+    assert result.failure is not None and result.failure.code == code
+    assert requests == [b"HEAD /start HTTP/1.1\r\n"]  # only the first server, once
+    assert resolver.calls == ["a.demo.test"]
+    assert result.bytes_read == 0
+
+
+@pytest.mark.parametrize(
+    ("host", "code", "requests_sent", "lookups"),
+    [
+        (
+            b"b.demo.test",
+            None,
+            ["HEAD /start", "HEAD /a", "GET /a"],
+            ["a.demo.test", "b.demo.test"],
+        ),
+        (b"127.0.0.1", "SSRF_BLOCKED_AT_HOP", ["HEAD /start"], ["a.demo.test"]),
+    ],
+)
+async def test_line_break_before_a_valid_header_ends_the_location(
+    demo: Demo, host: bytes, code: str | None, requests_sent: list[str], lookups: list[str]
+) -> None:
+    """HTTP reads "Location: http://host/a\\nx: b" as two headers, so the redirect goes to
+    http://host/a. That target still gets the full check: a private address is refused."""
+    requests: list[str] = []
+    port = free_port()
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request = (await reader.readline()).decode().removesuffix(" HTTP/1.1\r\n")
+        requests.append(request)
+        if request.endswith("/start"):
+            writer.write(
+                b"HTTP/1.1 302 Found\r\nLocation: http://%s:%d/a\nx: b\r\n\r\n" % (host, port)
+            )
+        else:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx")
+        await writer.drain()
+        writer.close()
+
+    config = demo.settings(extra_ports=(port,))
+    resolver = RecordingResolver(config)
+    async with await asyncio.start_server(answer, "127.0.0.1", port):
+        result = await fetch(f"http://a.demo.test:{port}/start", config, resolver)
+    assert result.failure_code == code
+    assert requests == requests_sent
+    assert resolver.calls == lookups
+
+
+@pytest.mark.parametrize(
+    ("get_status", "code", "ended", "bytes_read"),
+    [
+        (b"302 Found", "REDIR_BAD_TARGET", "error", 0),  # HEAD answers 200, only GET redirects
+        (b"200 OK", None, "complete", 5),  # not a redirect: a stray Location is ignored
+    ],
+)
+async def test_control_character_in_the_location_of_a_get_response(
+    demo: Demo, get_status: bytes, code: str | None, ended: str, bytes_read: int
+) -> None:
+    requests: list[str] = []
+    port = free_port()
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        method = (await reader.readline()).decode().split()[0]
+        requests.append(method)
+        if method == "HEAD":
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+        else:
+            start = b"HTTP/1.1 " + get_status + b"\r\nLocation: /a\x01b\r\n"
+            writer.write(start + b"Content-Length: 5\r\n\r\nhello")
+        await writer.drain()
+        writer.close()
+
+    config = demo.settings(extra_ports=(port,))
+    async with await asyncio.start_server(answer, "127.0.0.1", port):
+        result = await fetch(f"http://a.demo.test:{port}/start", config, RecordingResolver(config))
+    assert (result.failure_code, result.ended, result.bytes_read) == (code, ended, bytes_read)
+    assert requests == ["HEAD", "GET"]

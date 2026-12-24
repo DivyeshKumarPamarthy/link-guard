@@ -1,6 +1,6 @@
 # Module: SSRF-safe fetcher (M2, tasks T1.2–T1.4, T2.1)
 
-Owner: Divyesh (track A, D16) · Reviewer: TBD · Phase: B · Last updated: 2026-10-20
+Owner: Divyesh (track A, D16) · Reviewer: TBD · Phase: B · Last updated: 2026-12-24
 
 This note grows with each fetcher task. **Done so far: T1.2, the target check** (URL
 validation, host normalization, IP literals, resolvers, address classification, demo
@@ -27,6 +27,7 @@ different answer.
 ## How it works (5–10 lines; the steps you would draw on a whiteboard)
 
 1. **Length**: longer than `LG_MAX_URL_LENGTH` is `URL_INVALID` (covers redirect hops too).
+   **Control characters** (`has_control_character`, D87): U+0000-U+001F or U+007F is too.
 2. **Parse** with `urllib.parse.urlsplit`; a parse error or no host is `URL_INVALID`.
 3. **Scheme** `http`/`https` only; **no userinfo** (`@`); **port** in `LG_ALLOWED_PORTS`.
 4. **Normalize the host** (`normalize_host`): refuse any `%`; IDNA (UTS 46) mapping turns
@@ -101,6 +102,13 @@ with fakes and T2.1 plugs in the real request.
 1. Only 301/302/303/307/308 with a `Location` are redirects (D45); two *different*
    `Location` headers are refused (`REDIR_BAD_TARGET`), because clients disagree on which
    one wins (D51).
+   A `Location` with an ASCII control character is refused too (D87). httpx would reject it
+   first with a vague error, so `fetch.py` looks at it in an httpx response hook. `\x00`,
+   `\x0b`, `\x0c` and `\r` never get that far: the response is not valid HTTP
+   (`FETCH_INTERRUPTED`). `\n` ends the same way only when the text after it is not a valid
+   header line. `Location: http://b.test/a\nx: b` is two headers, so the redirect goes to
+   `http://b.test/a`, which still gets the full check. A next line that starts with a space
+   or tab continues the value, joined by a space.
 2. Resolve a relative `Location` against the current URL; drop the fragment.
 3. More than `LG_MAX_REDIRECTS` → `REDIR_TOO_MANY`; that target is never looked up.
 4. `magnet:`, `ftp:`, `intent:`, or a `.torrent` path → "not supported yet" (D6, D50);
@@ -161,6 +169,9 @@ the cap, an early end and decoded bodies. `FetchResult.whole_file` holds this ru
   refused before any lookup.
 - `backend/tests/ssrf/test_targets.py`: accepted targets, normalization, the order of
   checks, `URL_INVALID` cases (D38), the exemption, the resolvers, and the IP-literal parser.
+- `backend/tests/ssrf/test_control_characters.py` (T4.10): all 33 ASCII control characters in
+  a link and in a redirect, in every part of the URL; what is trimmed; and what stays allowed.
+  `test_fetch.py` repeats seven of them over a real local connection, plus the two-header case.
 - `backend/tests/ssrf/fakes.py`: `FakeResolver` (fixed answers, records every lookup).
   `conftest.py` adds a socket guard that fails any test that tries real DNS or a connection.
 - Run: `make test-ssrf`. All spec §5 rows are now covered.
@@ -227,6 +238,8 @@ the cap, an early end and decoded bodies. `FetchResult.whole_file` holds this ru
 - *Why follow redirects yourself instead of letting httpx do it?* httpx would follow a
   redirect to 127.0.0.1 without our checks. Every hop must pass the same checks as the
   pasted link, with one lookup, before anything is sent.
+- *Why is `%0A` allowed but a real line break refused?* `%0A` is three ordinary characters and
+  valid in a URL. We send it as it is, so it cannot split the request into two lines (D87).
 - *What if a redirect has two Location headers?* Refused: different clients pick different
   ones, so we could approve one target while a browser follows the other (D51).
 - *How do you stop a 2 GB download or a decompression bomb?* The cap counts bytes actually

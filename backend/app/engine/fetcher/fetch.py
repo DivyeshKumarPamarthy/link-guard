@@ -40,7 +40,7 @@ from app.engine.fetcher.response_rules import (
     parse_content_range,
     parse_retry_after,
 )
-from app.engine.fetcher.targets import Target
+from app.engine.fetcher.targets import Target, has_control_character
 
 Ended = Literal["complete", "cap", "timeout", "interrupted", "error"]
 
@@ -127,6 +127,20 @@ def status_failure(status: int) -> Finding:
     return Finding("FETCH_HTTP_ERROR", {"status": status})
 
 
+class RefusedRedirect(Exception):
+    """A redirect httpx would reject with a vague error. Carries it to follow_redirects()."""
+
+    def __init__(self, answer: HopResponse) -> None:
+        self.answer = answer
+
+
+async def stop_at_control_character(response: httpx.Response) -> None:
+    """An httpx response hook: it sees Location before httpx rejects it (D87)."""
+    answer = HopResponse(response.status_code, tuple(response.headers.get_list("location")))
+    if is_redirect(answer) and any(has_control_character(v) for v in answer.locations):
+        raise RefusedRedirect(answer)
+
+
 class Fetcher:
     """One fetch. Keeps its result outside the deadline, so bytes read before a timeout or
     an interruption are never lost."""
@@ -149,10 +163,17 @@ class Fetcher:
         return int((time.monotonic() - self.started) * 1000)
 
     async def send_hop(self, target: Target) -> HopResponse:
+        try:
+            return await self.contact(target)
+        except RefusedRedirect as refused:
+            return refused.answer
+
+    async def contact(self, target: Target) -> HopResponse:
         """One hop, one client (D41): HEAD, then (unless HEAD redirected) one GET."""
         self.current = target
         self.result.status_code = None  # never a status left over from an earlier hop
         async with new_client(self.settings, self.context) as client:
+            client.event_hooks = {"response": [stop_at_control_character]}
             # Connection: close: the GET never waits behind (or rides on) the HEAD's
             # connection, which a server may still be busy with (D52).
             head_headers = {**self.request_headers, "Connection": "close"}
